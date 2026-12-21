@@ -33,16 +33,15 @@ On Windows, activate with `.venv\Scripts\activate`.
 ## Telegram Bot Configuration
 
 1. Open [@BotFather](https://t.me/BotFather) in Telegram, run `/newbot`, and copy the **Bot Token**.
-2. Open your newly created bot, press **Start**, and send it any message.
-3. Get your **Chat ID**:
-   - Open `https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates` in your browser and read `"chat":{"id": ...}` (if `"result": []`, send another message to the bot and refresh).
-   - Alternatively, message `/start` to [@userinfobot](https://t.me/userinfobot) and copy the `Id`.
-4. Add both values to `.env`:
+2. Add `TELEGRAM_BOT_TOKEN` to `.env`, then get your **Chat ID**:
+   - Run `python3 main.py --get-chat-id`, open your bot in Telegram, and send `/start` — the bot will reply with your Chat ID and print it in the terminal.
+   - *(While the monitor is running, sending `/start` to the bot also replies with your Chat ID.)*
+3. Add `TELEGRAM_CHAT_ID` to `.env`:
    ```env
    TELEGRAM_BOT_TOKEN=123456789:ABCdef...
    TELEGRAM_CHAT_ID=123456789
    ```
-5. Verify delivery:
+4. Verify delivery:
    ```bash
    python3 main.py --test-telegram
    ```
@@ -55,11 +54,11 @@ The API requires active browser session cookies (`PHPSESSID`, `ak_bmsc`, `bm_sv`
 2. Open DevTools (`F12`) → **Network** → filter by **Fetch/XHR**.
 3. Select the service/category on the page (or reload) until a request to `/admin/API/date/...` appears (e.g. `https://kolejka.gdansk.uw.gov.pl/admin/API/date/5/469/pl`).
 4. Right-click that request → **Copy → Copy as cURL (bash)** (or copy the `Cookie` header value).
-5. Paste it into `cookies.txt` (replacing existing contents) and save. Both raw `Cookie` strings and full `curl` commands are supported.
+5. Either paste it into `cookies.txt` (before starting) or send it directly to the bot in Telegram once running. Both raw `Cookie` strings and full `curl` commands are supported.
 
 To monitor a different branch or service, replace `KOLEJKA_URL`, `KOLEJKA_REFERER`, and `BOOKING_URL` in `.env` with the matching URLs from DevTools.
 
-Because the session/Akamai cookies expire roughly every **1.5–2 hours**, the server will eventually respond with timeouts or HTTP 403. After `CONSECUTIVE_ERRORS_BEFORE_ALERT` failures in a row (3 by default), the bot sends a warning in Telegram. Refresh the page in your browser, paste fresh cookies into `cookies.txt`, and the monitor will pick them up automatically on the next cycle (or press **Перевірити зараз** in Telegram).
+Because the session/Akamai cookies expire roughly every **1.5–2 hours**, the server will eventually respond with timeouts or HTTP 403. After `CONSECUTIVE_ERRORS_BEFORE_ALERT` failures in a row (3 by default), the bot alerts you in Telegram with a link to https://kolejka.gdansk.uw.gov.pl/branch/5. Refresh the page in your browser, copy fresh cookies (`Copy as cURL` or `Cookie` header), and **send them straight to the bot in Telegram** — it will update `cookies.txt` and run a check immediately. Updating `cookies.txt` directly on disk also remains supported as a fallback.
 
 ## Usage
 

@@ -14,6 +14,8 @@ from dotenv import load_dotenv
 DEFAULT_URL = "https://kolejka.gdansk.uw.gov.pl/admin/API/date/5/469/pl"
 DEFAULT_REFERER = "https://kolejka.gdansk.uw.gov.pl/branch/5"
 
+_COOKIE_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+_KNOWN_COOKIE_NAMES = frozenset({"PHPSESSID", "ak_bmsc", "bm_sv", "language"})
 _CURL_COOKIE_FLAG_RE = re.compile(
     r"(?:^|\s)(?:-b|--cookie)\s+(['\"])(.*?)\1",
     re.DOTALL,
@@ -70,8 +72,8 @@ def extract_cookie_header(raw_text: str) -> str:
     if not cleaned:
         return ""
 
-    # Handle backslash-continued curl snippets pasted directly from DevTools.
-    normalized = re.sub(r"\\\s+", " ", cleaned)
+    # Handle backslash or caret line-continuations pasted directly from DevTools.
+    normalized = re.sub(r"(?:\\|\^)\s+", " ", cleaned)
 
     match = _CURL_COOKIE_FLAG_RE.search(normalized)
     if match:
@@ -103,6 +105,34 @@ def parse_cookie_string(raw_text: str) -> Dict[str, str]:
         if name:
             cookies[name] = value.strip()
     return cookies
+
+
+def is_valid_cookie_payload(raw_text: str) -> bool:
+    """Return True if raw_text looks like a Cookie header or curl snippet with cookies."""
+    stripped = raw_text.strip()
+    if not stripped or stripped.startswith("/"):
+        return False
+
+    parsed = parse_cookie_string(stripped)
+    if not parsed:
+        return False
+
+    for name, value in parsed.items():
+        if not _COOKIE_NAME_RE.match(name) or not value or any(ch.isspace() for ch in value):
+            return False
+
+    lowered = stripped.lower()
+    has_explicit_marker = (
+        lowered.startswith("curl ")
+        or "cookie:" in lowered
+        or "-b " in lowered
+        or "--cookie " in lowered
+        or ";" in stripped
+    )
+    if has_explicit_marker:
+        return True
+
+    return any(name in _KNOWN_COOKIE_NAMES for name in parsed)
 
 
 def parse_quiet_hours(raw: str) -> Optional[QuietHours]:
@@ -162,7 +192,8 @@ def load_config(base_dir: Path | None = None, require_telegram: bool = True) -> 
 
     if require_telegram and (not token or not chat_id):
         raise ValueError(
-            "TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be set in .env or environment."
+            "TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be set in .env or environment "
+            "(run 'python3 main.py --get-chat-id' after setting TELEGRAM_BOT_TOKEN to get your Chat ID)."
         )
 
     cookies_file_raw = os.getenv("COOKIES_FILE", "cookies.txt").strip()

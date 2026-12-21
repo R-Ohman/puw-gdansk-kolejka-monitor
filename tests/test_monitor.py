@@ -21,6 +21,7 @@ from config import (
     MonitorConfig,
     QuietHours,
     extract_cookie_header,
+    is_valid_cookie_payload,
     parse_cookie_string,
     parse_quiet_hours,
 )
@@ -37,6 +38,7 @@ from notifier import (
     CHECK_NOW_CALLBACK,
     STATUS_REPLY_MARKUP,
     NotificationError,
+    TelegramEvents,
     TelegramNotifier,
     format_error_message,
     format_slots_message,
@@ -419,7 +421,7 @@ class TestNotifierAndRunCycle(unittest.TestCase):
 
     def test_wait_for_next_check_wakes_on_manual_button(self) -> None:
         notifier = MagicMock()
-        notifier.poll_check_now_trigger.return_value = True
+        notifier.poll_events.return_value = TelegramEvents(check_now=True)
 
         reason = _wait_for_next_check(
             delay_seconds=600.0,
@@ -428,7 +430,96 @@ class TestNotifierAndRunCycle(unittest.TestCase):
             config=make_config(),
         )
         self.assertEqual(reason, "manual")
-        notifier.poll_check_now_trigger.assert_called_once()
+        notifier.poll_events.assert_called_once()
+
+    def test_wait_for_next_check_updates_cookies_from_telegram(self) -> None:
+        notifier = MagicMock()
+        notifier.poll_events.return_value = TelegramEvents(cookie_text="PHPSESSID=new1; bm_sv=v2")
+        client = MagicMock()
+        client.update_cookies.return_value = 2
+
+        reason = _wait_for_next_check(
+            delay_seconds=600.0,
+            stop_check=lambda: False,
+            notifier=notifier,
+            config=make_config(),
+            client=client,
+        )
+        self.assertEqual(reason, "cookies")
+        client.update_cookies.assert_called_once_with("PHPSESSID=new1; bm_sv=v2")
+        notifier.send_html.assert_called_once()
+
+    def test_cookie_payload_validation_and_client_update(self) -> None:
+        self.assertTrue(is_valid_cookie_payload("PHPSESSID=abc; bm_sv=xyz"))
+        self.assertTrue(is_valid_cookie_payload("curl 'https://x' -b 'PHPSESSID=abc'"))
+        self.assertTrue(is_valid_cookie_payload("PHPSESSID=abc"))
+        self.assertFalse(is_valid_cookie_payload("/start"))
+        self.assertFalse(is_valid_cookie_payload("hello world"))
+        self.assertFalse(is_valid_cookie_payload("https://example.com/?a=1"))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cookie_path = Path(tmpdir) / "cookies.txt"
+            client = KolejkaClient(make_config(cookies_file=cookie_path))
+            count = client.update_cookies("curl 'https://x' -b 'PHPSESSID=fresh; language=0'")
+            self.assertEqual(count, 2)
+            self.assertEqual(cookie_path.read_text(encoding="utf-8"), "PHPSESSID=fresh; language=0\n")
+
+    def test_poll_events_handles_start_and_cookies_and_ignores_strangers(self) -> None:
+        session = requests.Session()
+        resp_updates = MagicMock()
+        resp_updates.status_code = 200
+        resp_updates.json.return_value = {
+            "ok": True,
+            "result": [
+                {
+                    "update_id": 20,
+                    "message": {"chat": {"id": 555}, "text": "/start"},
+                },
+                {
+                    "update_id": 21,
+                    "message": {"chat": {"id": 555}, "text": "PHPSESSID=evil"},
+                },
+                {
+                    "update_id": 22,
+                    "message": {
+                        "chat": {"id": 999},
+                        "text": "curl 'https://kolejka.gdansk.uw.gov.pl' -b 'PHPSESSID=good; bm_sv=ok'",
+                    },
+                },
+            ],
+        }
+        resp_send = MagicMock()
+        resp_send.status_code = 200
+        resp_send.json.return_value = {"ok": True, "result": {"message_id": 1}}
+
+        session.post = MagicMock(side_effect=[resp_updates, resp_send])
+
+        notifier = TelegramNotifier("tok", "999", session=session)
+        events = notifier.poll_events(timeout_seconds=1)
+        self.assertFalse(events.check_now)
+        self.assertEqual(events.cookie_text, "PHPSESSID=good; bm_sv=ok")
+        # /start reply went only to 555 with their Chat ID; stranger cookies at id 21 ignored.
+        reply_payload = session.post.call_args_list[1].kwargs["json"]
+        self.assertEqual(reply_payload["chat_id"], "555")
+        self.assertIn("555", reply_payload["text"])
+
+    def test_poll_start_chat_id_helper(self) -> None:
+        session = requests.Session()
+        resp_updates = MagicMock()
+        resp_updates.status_code = 200
+        resp_updates.json.return_value = {
+            "ok": True,
+            "result": [
+                {"update_id": 1, "message": {"chat": {"id": 777}, "text": "/start"}},
+            ],
+        }
+        resp_send = MagicMock()
+        resp_send.status_code = 200
+        resp_send.json.return_value = {"ok": True, "result": {"message_id": 2}}
+        session.post = MagicMock(side_effect=[resp_updates, resp_send])
+
+        notifier = TelegramNotifier("tok", "", session=session)
+        self.assertEqual(notifier.poll_start_chat_id(timeout_seconds=1), "777")
 
     def test_upsert_status_attaches_inline_keyboard(self) -> None:
         session = requests.Session()

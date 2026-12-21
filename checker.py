@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
-from config import MonitorConfig, parse_cookie_string
+from config import MonitorConfig, extract_cookie_header, parse_cookie_string
 
 logger = logging.getLogger(__name__)
 
@@ -160,9 +160,30 @@ class KolejkaClient:
             logger.warning("Cookie source was present but no valid key=value pairs were parsed.")
             return
 
+        self._apply_parsed_cookies(parsed)
+
+    def _apply_parsed_cookies(self, parsed: Dict[str, str]) -> None:
         self._session.cookies.clear()
         for name, value in parsed.items():
             self._session.cookies.set(name, value, domain=".gdansk.uw.gov.pl", path="/")
+
+    def update_cookies(self, raw_cookie_text: str) -> int:
+        """Apply new cookies from text and persist them to cookies_file when configured."""
+        cookie_header = extract_cookie_header(raw_cookie_text)
+        parsed = parse_cookie_string(cookie_header)
+        if not parsed:
+            raise ValueError("No valid cookies found in the provided text.")
+
+        self._apply_parsed_cookies(parsed)
+
+        cookies_file = self._config.cookies_file
+        if cookies_file is not None:
+            cookies_file.write_text(f"{cookie_header}\n", encoding="utf-8")
+            self._last_cookie_mtime = cookies_file.stat().st_mtime
+            logger.info("Updated cookies in %s (%d entries)", cookies_file, len(parsed))
+        else:
+            logger.info("Updated in-memory cookies (%d entries)", len(parsed))
+        return len(parsed)
 
     def check_dates(self) -> CheckResult:
         """Query the queue API once and return the parsed CheckResult."""
