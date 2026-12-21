@@ -1,0 +1,9 @@
+.env
+cookies.txt
+.status_state.json
+.qodo/
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+kolejka-monitor.log
